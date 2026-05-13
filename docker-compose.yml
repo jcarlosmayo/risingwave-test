@@ -1,0 +1,115 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:v26.1.6
+    container_name: redpanda
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:29092,OUTSIDE://localhost:9092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container
+      - --smp=1
+      - --default-log-level=info
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redpanda-console:
+    image: redpandadata/console:v3.7.2
+    container_name: redpanda-console
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:29092
+    ports:
+      - "8082:8080"
+
+  risingwave:
+    image: risingwavelabs/risingwave:v2.8.2
+    container_name: risingwave
+    command: single_node
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    ports:
+      - "4566:4566"
+      - "5691:5691"
+
+  jr:
+    image: ghcr.io/jrnd-io/jr:v0.4.0
+    container_name: jr
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    volumes:
+      - ./jr/kafka:/home/jr/.jr/kafka:ro
+      - ./jr/jrconfig.json:/home/jr/.jr/jrconfig.json:ro
+    working_dir: /home/jr/.jr
+    entrypoint: ["jr"]
+    command:
+      - run
+      - fleet_mgmt_sensors
+      - -o
+      - kafka
+      - -t
+      - machinery
+      - -f
+      - 500ms
+
+  # Local S3-compatible object store (Apache 2.0, written in Rust). Plays the
+  # role MinIO plays in most Iceberg demos — it's the warehouse that holds the
+  # Parquet data + Iceberg metadata files written by the sinks in
+  # sql/03_sinks.sql. Env-var names taken from the upstream rustfs/rustfs
+  # docker-compose. Single-volume layout (one disk) since this is a demo.
+  rustfs:
+    image: rustfs/rustfs:v1.0.0-beta.1
+    container_name: rustfs
+    environment:
+      RUSTFS_VOLUMES: /data/rustfs0
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs-data:/data/rustfs0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9000/ || curl -fsS -o /dev/null http://localhost:9001/"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Local Iceberg REST catalog. Stores table metadata pointers (which snapshot
+  # is current, which manifests belong to it). Backed by the rustfs warehouse
+  # over the S3 API. tabulario/iceberg-rest accepts standard AWS_* and
+  # CATALOG_* env vars; the double-underscore in CATALOG_S3_PATH__STYLE__ACCESS
+  # encodes a single dot in the underlying Iceberg property name.
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    container_name: iceberg-rest
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: rustfsadmin
+      AWS_SECRET_ACCESS_KEY: rustfsadmin
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://rustfs:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    ports:
+      - "8181:8181"
+
+volumes:
+  rustfs-data:

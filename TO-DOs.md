@@ -1,0 +1,4 @@
+- Alerts from MV .e.g send an alert everytime and engine is over X temperature
+- can it be paired with a machine learning model
+- mv to display latest timestamp per asset
+    - send an alert when the time surpasses x minutes

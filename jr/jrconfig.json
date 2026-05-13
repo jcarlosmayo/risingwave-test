@@ -1,0 +1,17 @@
+{
+  "global": {
+    "seed": -1,
+    "kafkaConfig": "./kafka/config.properties",
+    "schemaRegistry": false,
+    "registryConfig": "./kafka/registry.properties",
+    "serializer": "",
+    "autoCreate": false,
+    "redisTtl": "1m",
+    "redisConfig": "./redis/config.json",
+    "mongoConfig": "./mongoDB/config.json",
+    "elasticConfig": "./elastic/config.json",
+    "s3Config": "./s3/config.json",
+    "gcsConfig": "./gcs/config.json",
+    "url": ""
+  }
+}
